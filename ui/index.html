@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Agent Tools</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header class="top">
+      <img src="../icon.svg" alt="" width="30" height="30" />
+      <div class="top-text">
+        <h1>Agent Tools <span id="version" class="muted small"></span></h1>
+        <p class="muted small">Tools are only offered to agents while Vice is running. Fewer tools = fewer tokens.</p>
+      </div>
+      <span id="hub" class="pill">…</span>
+    </header>
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-view="activity" role="tab">Activity <span id="waiting-badge" class="count" hidden></span></button>
+      <button class="tab" data-view="tools" role="tab">Tools <span id="tools-tokens" class="muted small"></span></button>
+      <button class="tab" data-view="agents" role="tab">Agents</button>
+    </nav>
+    <p id="dev" class="warn" hidden></p>
+
+    <main>
+      <section id="view-activity" class="view">
+        <div class="toolbar">
+          <label class="inline small"><input type="checkbox" id="auto-open" /> Open when an agent uses tools</label>
+          <label class="inline small"><input type="checkbox" id="ask-phone" /> Send questions to my phone</label>
+          <span class="spacer"></span>
+          <button id="clear-finished" class="ghost small">Clear finished</button>
+          <button id="stop-all" class="danger small">Stop all</button>
+        </div>
+        <div id="sequences"></div>
+        <div id="activity-empty" class="empty" hidden>
+          <p><strong>No agent activity yet.</strong></p>
+          <p class="muted small">When Claude Code, Codex or Antigravity calls a tool from Vice or a module, the calls show up here live.
+            Register the agents under <a href="#" data-goto="agents">Agents</a> first.</p>
+        </div>
+      </section>
+
+      <section id="view-tools" class="view" hidden>
+        <p class="muted small"><span id="total"></span></p>
+        <div id="tools"></div>
+      </section>
+
+      <section id="view-agents" class="view" hidden>
+        <p class="muted small">Registering adds a <code>vice-agent-tools</code> MCP server entry to the CLI's config (nothing else is changed; a backup is made before the first edit). Restart running sessions afterwards.</p>
+        <div id="agents" class="card"></div>
+      </section>
+    </main>
+    <div id="toast" class="toast" hidden></div>
+    <script src="app.js"></script>
+  </body>
+</html>

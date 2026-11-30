@@ -1,0 +1,12 @@
+{
+  "id": "agent-tools-demo",
+  "name": "Agent Tools Demo",
+  "version": "0.1.0",
+  "description": "Example: a module that offers tools to AI agents through Agent Tools (optional dependency).",
+  "author": "OxygenButBeta",
+  "icon": "icon.svg",
+  "backend": "backend.js",
+  "backgroundStart": true,
+  "uses": ["agent-tools"],
+  "ui": { "entry": "ui/index.html", "title": "Agent Tools Demo" }
+}
