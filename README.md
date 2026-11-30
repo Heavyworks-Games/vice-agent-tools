@@ -38,8 +38,11 @@ first edit:
 | Codex | `~/.codex/config.toml` | `[mcp_servers.vice-agent-tools]` (+ `.env`) |
 | Antigravity | `~/.gemini/antigravity/mcp_config.json` | `mcpServers["vice-agent-tools"]` |
 
-Nothing is registered by default. **Restart running agent sessions** after (un)registering — CLIs
-load MCP servers at start. Uninstalling the module removes all entries again.
+Agent Tools **registers itself with every installed agent automatically** (Claude Code, Codex,
+Antigravity — only CLIs that are installed; existing MCP servers are never touched). Turn an agent
+off in the **Agents** view to unregister it; that choice is remembered. **Restart running agent
+sessions** after (un)registering — CLIs load MCP servers at start. Uninstalling the module removes
+all entries again.
 
 ## Token cost
 

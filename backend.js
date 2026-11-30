@@ -149,13 +149,21 @@ function backups() {
   return vice.storage.get('backups', {});
 }
 
+/**
+ * Registration is ON by default for every agent whose CLI is installed: an agent counts as
+ * wanted unless the user explicitly unregistered it (stored as false).
+ */
+function wantsAgent(desired, id) {
+  return desired[id] !== false;
+}
+
 async function agentStates() {
   const desired = vice.storage.get('agents', {});
   const out = [];
   for (const a of agents.AGENTS) {
     const s = spec(a.id);
     const list = (await targets(a.id)).map((t) => ({ label: t.label, file: t.file, ...agents.targetStatus(t, s) }));
-    out.push({ id: a.id, name: a.name, desired: desired[a.id] === true, targets: list, restart: !!restartHint[a.id] });
+    out.push({ id: a.id, name: a.name, desired: wantsAgent(desired, a.id), targets: list, restart: !!restartHint[a.id] });
   }
   return out;
 }
@@ -194,11 +202,15 @@ async function setAgent(agent, on) {
   return { changed };
 }
 
-/** On start: keep opted-in agents pointing at the current Vice executable / module folder. */
+/**
+ * On start: register with every installed agent the user hasn't opted out of (default ON), and
+ * keep existing entries pointing at the current Vice executable / module folder. Agents whose CLI
+ * isn't installed ('not-installed') are left alone.
+ */
 async function syncRegistrations() {
   const desired = vice.storage.get('agents', {});
   for (const a of agents.AGENTS) {
-    if (desired[a.id] !== true) continue;
+    if (!wantsAgent(desired, a.id)) continue;
     const s = spec(a.id);
     const b = backups();
     for (const t of await targets(a.id)) {
@@ -206,7 +218,8 @@ async function syncRegistrations() {
       if (st !== 'outdated' && st !== 'not-registered') continue;
       try {
         agents.registerTarget(t, s, b);
-        vice.log(`updated ${a.name} registration in ${t.file}`);
+        restartHint[a.id] = true;
+        vice.log(`registered ${a.name} in ${t.file}`);
       } catch (err) {
         vice.log(`could not update ${t.file}: ${err.message}`);
       }
