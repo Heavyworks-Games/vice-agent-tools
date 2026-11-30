@@ -8,8 +8,11 @@ modules, over [MCP](https://modelcontextprotocol.io).
   file in a Vice preview tab or open Vice's git review for a folder.
 - Any Vice module can offer its own tools to agents with a few lines of code (see
   [For module authors](#for-module-authors)).
-- The **Activity** tab shows what agents do with these tools live, per agent and extension, and
-  lets you **stop** a run at any time.
+- While an agent uses these tools, a small **activity card** appears on the agent's own terminal
+  pane (it never takes the screen, switches tabs or steals focus): the extension's icon, the calls
+  in order, questions to answer inline, and a **Stop** button.
+- The **Agent Tools** tab keeps the settings (Agents, Tools) and the full Activity history. It
+  never opens by itself.
 
 No npm dependencies: the module installs instantly.
 
@@ -44,6 +47,10 @@ off in the **Agents** view to unregister it; that choice is remembered. **Restar
 sessions** after (un)registering — CLIs load MCP servers at start. Uninstalling the module removes
 all entries again.
 
+> **MCP servers load when an agent session starts.** A session that was started before Agent Tools
+> registered itself — including one continued with `claude --resume` / `codex resume` from such a
+> session — does not see the tools until you restart it.
+
 ## Token cost
 
 Every tool an agent can use is described to it in **every session** (name, description and input
@@ -51,29 +58,67 @@ schema), which costs context tokens even when the tool is never called. The **To
 estimate per tool and the total (≈ characters / 4). Switch off what you don't need — per tool or
 per extension. Disabled tools are not offered to agents at all.
 
-The four built-ins cost about 330 tokens together.
+The five built-ins cost about 420 tokens together.
 
 ## Built-in tools
 
 | Tool | What it does |
 | --- | --- |
 | `vice_notify` | `{ title, message, phone? }` — desktop notification; `phone: true` also sends it to your Vice webhook (Discord / Slack / Telegram → phone). |
-| `vice_ask_user` | `{ question, options? }` — shows the question in the Agent Tools tab (and notifies you), waits up to 10 minutes and returns `{ answer }` (or `{ timedOut: true }` / `{ dismissed: true }`). |
+| `vice_ask_user` | `{ question, options?, waitSeconds? }` — shows the question on the agent's activity card (and notifies you; also on your phone with "Send questions to my phone") and waits up to 100 s. Returns `{ answer }`, `{ dismissed: true }`, or — if you haven't answered yet — `{ pending: true, questionId, message }`. |
+| `vice_ask_user_result` | `{ questionId, waitSeconds? }` — waits up to 100 s more for a pending question: `{ answer }`, `{ pending: true, … }` again, or `{ expired: true }`. |
 | `vice_open_preview` | `{ path, line? }` — opens a file in a Vice preview tab (image, video, PDF, markdown, code). Relative paths are resolved against the agent's working folder. |
 | `vice_open_diff` | `{ folder }` — opens Vice's git diff / review tab for a repository. |
 
-## Activity and Stop
+Why 100 s: Claude Code turns a tool call that runs longer than 120 s into a background task, so
+`vice_ask_user` never blocks longer than that. An unanswered question **stays open for 30 minutes**
+(on the card and in the tab); the agent picks the answer up with `vice_ask_user_result`. The
+result tells the agent where the question is shown, so it can point you there.
+
+## Activity cards
+
+```
+┌ Vice ─────────────────────────────────────────────────────┐
+│ [ shell: claude ]                                         │
+│                                                           │
+│  your chat with the agent stays here, focused             │
+│                                 ┌──────────────────────┐  │
+│                                 │ ◈ SteamPipe Uploader │  │
+│                                 │ Claude Code · Game   │  │
+│                                 │ ✓ upload_build  12 s │  │
+│                                 │ ⟳ status        …    │  │
+│                                 │ [Stop] [Open …]      │  │
+│                                 └──────────────────────┘  │
+└───────────────────────────────────────────────────────────┘
+```
 
 When an agent starts calling tools of an extension (a module, or Vice for the built-ins), Agent
-Tools starts a **sequence** for that agent session and extension and shows it in the Activity tab
-(and opens the tab — "Open when an agent uses tools", on by default). Each card shows the calls in
-order with their arguments summary, status, duration and the result (click a call). Questions from
-`vice_ask_user` are answered right in the card.
+Tools starts a **sequence** for that agent session and extension and shows it as an **activity
+card** that Vice draws in the corner of the pane running that agent (found via the terminal's
+`VICE_SESSION_ID`; agents running outside Vice get a card in the window corner). A card shows:
 
-A sequence ends after 2 minutes without calls or when the agent session ends. **Stop** aborts the
-running calls of a sequence (the agent gets the tool error *"Stopped by the user in Vice"*) and
-refuses further calls from that agent session to that extension until you click **Allow again** or
-the session ends. **Stop all** does this for every running sequence.
+- the extension's **icon and name**, and "*agent* · *Vice tab title*";
+- the **calls in order**: tool name, a compact arguments → result summary, status and duration
+  (live while running);
+- a **question** from `vice_ask_user`, answered right on the card (option buttons, or a text box
+  when no options are given; **Dismiss question** declines);
+- **Stop** while the sequence runs, **Allow again** after a stop, and **Open *module*** for
+  modules whose tools declare `openUi: true`.
+
+A sequence ends after 2 minutes without calls (an open question keeps it alive) or when the agent
+session ends; the card then collapses to a small pill after ~8 s and disappears after 10 minutes
+(or when a new sequence of the same agent and extension starts).
+
+**Stop** aborts the running calls of a sequence (the agent gets *"Stopped by the user in Vice
+(this call was cancelled)."*) and refuses further calls from that agent session to that extension
+(*"Blocked: the user stopped … tools for this agent session in Vice. … Do not retry; ask the
+user."*) until you click **Allow again** or the session ends. **Stop all** in the tab does this for
+every running sequence.
+
+Turn the cards off with **Show activity cards** in the Activity tab: then nothing appears on your
+panes and questions only notify you (answer them in the tab). On a Vice version without activity
+cards the same applies automatically. **Nothing ever opens the Agent Tools tab or a module's tab
+by itself**, only your click.
 
 ## For module authors
 
@@ -105,7 +150,7 @@ const TOOLS = [
       required: ['branch'],
     },
     timeoutMs: 10 * 60_000,                     // optional, default 60 s, max 30 min
-    openUi: true,                               // optional: also open your tab when an agent starts using it
+    openUi: true,                               // optional: the activity card offers an "Open <your module>" button
   },
 ];
 
@@ -135,6 +180,8 @@ Rules:
 - Return a string, any JSON value (sent as JSON text) or `{ content: [...], isError? }` with MCP
   content blocks (e.g. images).
 - Tools of disabled or uninstalled modules are hidden automatically.
+- `openUi: true` only **offers** an "Open *your module*" button on the activity card; your tab is
+  never opened without the user's click.
 
 Other exports of Agent Tools:
 
@@ -160,12 +207,19 @@ A complete example lives in [`examples/demo-tools`](examples/demo-tools).
 
 `npm test` (or `node --test`) runs the unit tests: the targeted `.claude.json` editor (it never
 re-serializes the whole file, which keeps duplicate keys and formatting intact), the TOML editor,
-the Antigravity editor, the MCP server against a fake hub, the registry, token estimates and
-sequences. Tests that use copies of your real config files are skipped when those files don't exist.
+the Antigravity editor, the MCP server against a fake hub, the registry, token estimates,
+sequences, questions, the activity card model and the backend itself (loaded with a fake `vice`
+API: tool calls, ask_user on a card, Stop / Allow again / Open). Tests that use copies of your real config files are skipped when those files don't exist.
 
 To test registration without touching your real configs, set the storage key `devConfigHome` in
-`%APPDATA%\Vice Terminal\module-data\agent-tools\vice-storage.json` to a folder that contains copies
-(`.claude.json`, `.codex\config.toml`, `.gemini\antigravity\mcp_config.json`).
+`<Vice profile>\module-data\agent-tools\vice-storage.json` to a folder that contains copies
+(`.claude.json`, `.codex\config.toml`, `.gemini\antigravity\mcp_config.json`). Write that file as
+UTF-8 with Node or Python (no BOM); `VICE_AGENT_TOOLS_HOME` works too.
+
+Safety net: if the storage file (or a `vice-storage.json.corrupt-*` copy Vice set aside) mentions
+`devConfigHome` but the loaded storage has none, or `VICE_AGENT_TOOLS_TEST=1` is set without a
+test home, Agent Tools leaves **every** agent config alone (and says so in the tab) instead of
+falling back to your real home folder.
 
 ## License
 

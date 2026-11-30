@@ -1,7 +1,9 @@
 // Agent Tools — Vice module backend.
 // Runs the tool hub (named pipe) that mcp/server.js connects to, keeps the tool registry
 // (Vice built-ins + tools other modules register), and writes/removes the "vice-agent-tools"
-// MCP entry in the Claude Code / Codex / Antigravity config files.
+// MCP entry in the Claude Code / Codex / Antigravity config files. What agents do with the tools
+// is shown on compact activity cards in the agent's terminal pane (vice.activity); this module
+// never opens its own tab by itself.
 'use strict';
 const os = require('node:os');
 const path = require('node:path');
@@ -10,10 +12,13 @@ const vice = require('vice');
 const { Hub } = require('./lib/hub');
 const { Registry, estimateTokens, summarizeArgs } = require('./lib/registry');
 const agents = require('./lib/agents');
-const { Sequences, STOPPED_MESSAGE } = require('./lib/sequences');
+const { Sequences, STOPPED_MESSAGE, blockedMessage } = require('./lib/sequences');
+const { Questions, waitMs } = require('./lib/questions');
+const { ActivityCards, cardFor } = require('./lib/cards');
+const { resolveConfigHome } = require('./lib/safety');
 
 const VERSION = require('./vice-module.json').version;
-const ASK_TIMEOUT_MS = 10 * 60_000;
+const QUESTION_LIFETIME_MS = 30 * 60_000;
 const SEQUENCE_IDLE_MS = 2 * 60_000;
 
 // ------------------------------------------------------------------ built-in tools
@@ -29,11 +34,24 @@ const BUILTINS = [
   },
   {
     name: 'vice_ask_user',
-    description: 'Ask the user a question in Vice and wait for the answer (up to 10 min). Use when you need a decision and the user may not be watching the terminal.',
+    description: 'Ask the user in Vice (card on your terminal pane + notification); waits ≤100 s. If unanswered returns pending+questionId: then call vice_ask_user_result.',
     inputSchema: {
       type: 'object',
-      properties: { question: { type: 'string' }, options: { type: 'array', items: { type: 'string' }, description: 'Suggested answers' } },
+      properties: {
+        question: { type: 'string' },
+        options: { type: 'array', items: { type: 'string' }, description: 'Suggested answers' },
+        waitSeconds: { type: 'number', description: 'Max 100' },
+      },
       required: ['question'],
+    },
+  },
+  {
+    name: 'vice_ask_user_result',
+    description: 'Wait ≤100 s for the answer to a pending vice_ask_user question.',
+    inputSchema: {
+      type: 'object',
+      properties: { questionId: { type: 'string' }, waitSeconds: { type: 'number', description: 'Max 100' } },
+      required: ['questionId'],
     },
   },
   {
@@ -101,32 +119,70 @@ function persistModules() {
   vice.storage.set('moduleTools', registry.serializeModules());
 }
 
-const questions = []; // { id, question, options, agent, time, finish }
-let nextQuestionId = 1;
 let hub = null;
 let hubError = '';
 const restartHint = {}; // agentId -> true after a registration change this session
-const sequences = new Sequences({ idleMs: SEQUENCE_IDLE_MS, onChange: () => emitState() });
+const questions = new Questions({ lifetimeMs: QUESTION_LIFETIME_MS, onChange: () => emitState() });
+const sequences = new Sequences({
+  idleMs: SEQUENCE_IDLE_MS,
+  onChange: () => emitState(),
+  hasOpenQuestion: (seq) => questions.open(seq.id).length > 0,
+});
 const sessionTitles = new Map(); // Vice session id -> tab title ('' while looking up, null = not a Vice session)
+const noUi = new Set(); // module ids whose vice.modules.open() said NO_UI
+
+// ------------------------------------------------------------------ activity cards
+/** Vice's activity cards API (absent in older Vice: then only notifications + the tab). */
+const activityApi = vice.activity && typeof vice.activity.show === 'function' ? vice.activity : null;
+
+function cardsEnabled() {
+  return vice.storage.get('activityCards', true) !== false;
+}
+
+const cards = activityApi
+  ? new ActivityCards({
+    api: activityApi,
+    // Unique per backend run, so a restarted backend never patches a card of an earlier run.
+    prefix: `at${Date.now().toString(36)}`,
+    describe: (seq, cardId) => describeCard(seq, cardId),
+    log: (...a) => vice.log(...a),
+  })
+  : null;
+if (cards) cards.enabled = cardsEnabled();
+
+function cardsActive() {
+  return !!(cards && cards.enabled);
+}
 
 let emitTimer = null;
 function emitState() {
   if (emitTimer) return;
   emitTimer = setTimeout(() => {
     emitTimer = null;
+    if (cards) cards.sync(sequences.items).catch(() => {});
     vice.ui.send('at:state', buildState());
   }, 50);
 }
 
 // ------------------------------------------------------------------ agent config locations
-/** Home folder whose agent configs we edit. `devConfigHome` (storage) redirects all of them for testing. */
-function configHome() {
-  return vice.storage.get('devConfigHome', '') || process.env.VICE_AGENT_TOOLS_HOME || os.homedir();
+/**
+ * Home folder whose agent configs we edit. `devConfigHome` (storage) or VICE_AGENT_TOOLS_HOME
+ * redirects all of them for testing; `home: null` (a broken test setup, see lib/safety.js) means
+ * hands off every agent config — never fall through to the user's real files.
+ */
+function homeInfo() {
+  return resolveConfigHome({
+    devConfigHome: vice.storage.get('devConfigHome', ''),
+    env: process.env,
+    dataDir: vice.dataDir,
+    homedir: os.homedir(),
+  });
 }
 
-async function claudeDirs() {
-  if (vice.storage.get('devConfigHome', '') || process.env.VICE_AGENT_TOOLS_HOME) {
-    return vice.storage.get('devClaudeConfigDirs', []);
+async function claudeDirs(info) {
+  if (info.test) {
+    const dirs = vice.storage.get('devClaudeConfigDirs', []);
+    return Array.isArray(dirs) ? dirs : [];
   }
   try {
     return (await vice.agents.claudeConfigDirs()).filter(Boolean);
@@ -142,7 +198,9 @@ function spec(agent) {
 }
 
 async function targets(agent) {
-  return agents.targetsFor(agent, { home: configHome(), claudeDirs: agent === 'claude' ? await claudeDirs() : [] });
+  const info = homeInfo();
+  if (!info.home) return [];
+  return agents.targetsFor(agent, { home: info.home, claudeDirs: agent === 'claude' ? await claudeDirs(info) : [] });
 }
 
 function backups() {
@@ -178,6 +236,8 @@ async function refreshAgents() {
 /** Registers (on=true) or unregisters our MCP entry in every config file of `agent`. */
 async function setAgent(agent, on) {
   if (!AGENT_NAMES[agent]) throw new Error(`Unknown agent ${agent}`);
+  const info = homeInfo();
+  if (!info.home) throw new Error(info.reason);
   const s = spec(agent);
   const b = backups();
   const errors = [];
@@ -208,6 +268,11 @@ async function setAgent(agent, on) {
  * isn't installed ('not-installed') are left alone.
  */
 async function syncRegistrations() {
+  const info = homeInfo();
+  if (!info.home) {
+    vice.log(`not registering: ${info.reason}`);
+    return;
+  }
   const desired = vice.storage.get('agents', {});
   for (const a of agents.AGENTS) {
     if (!wantsAgent(desired, a.id)) continue;
@@ -249,35 +314,44 @@ function resolvePath(p, cwd) {
   return path.isAbsolute(s) ? path.normalize(s) : path.resolve(cwd || os.homedir(), s);
 }
 
-function askUser(args, ctx) {
-  const question = String(args.question || '').trim();
-  if (!question) throw new Error('question is required');
-  const options = Array.isArray(args.options) ? args.options.map(String).filter(Boolean).slice(0, 10) : [];
-  return new Promise((resolve) => {
-    const q = { id: nextQuestionId++, question: question.slice(0, 4000), options, agent: ctx.agent, time: Date.now() };
-    let timer = null;
-    const finish = (result) => {
-      clearTimeout(timer);
-      const i = questions.indexOf(q);
-      if (i < 0) return;
-      questions.splice(i, 1);
-      if (ctx.call && ctx.call.status === 'waiting') {
-        ctx.call.status = 'running';
-        delete ctx.call.question;
-      }
-      emitState();
-      resolve(result);
+/** Where the user sees a question (told to the agent so it can point the user there). */
+function whereShown() {
+  return cardsActive()
+    ? 'in Vice as an activity card on your terminal pane (and as a notification)'
+    : 'in Vice (Agent Tools tab) and as a notification';
+}
+
+function notifyQuestion(q, ctx) {
+  const who = AGENT_NAMES[ctx.agent] || 'An agent';
+  vice.notify(`${who} has a question`, q.question.slice(0, 200), { webhook: vice.storage.get('askPhone', false) === true }).catch(() => {});
+}
+
+/** Waits (≤ 100 s) for question `id`; the asking call shows as 'waiting' meanwhile. */
+async function waitForAnswer(id, waitSeconds, ctx) {
+  if (ctx.call) sequences.setWaiting(ctx.call);
+  let r;
+  try {
+    r = await questions.wait(id, waitMs(waitSeconds), ctx.signal);
+  } finally {
+    if (ctx.call) sequences.setRunning(ctx.call);
+  }
+  if (r.pending) {
+    return {
+      pending: true,
+      questionId: id,
+      message: `The user hasn't answered yet. The question is still shown ${whereShown()}. Call vice_ask_user_result with this questionId to get the answer (it waits up to 100 s).`,
     };
-    q.finish = finish;
-    timer = setTimeout(() => finish({ timedOut: true }), ASK_TIMEOUT_MS);
-    if (ctx.signal) ctx.signal.addEventListener('abort', () => finish({ cancelled: true }), { once: true });
-    questions.push(q);
-    if (ctx.call) sequences.setWaiting(ctx.call, { id: q.id, question: q.question, options });
-    emitState();
-    vice.ui.open().catch(() => {});
-    const who = AGENT_NAMES[ctx.agent] || 'An agent';
-    vice.notify(`${who} has a question`, question.slice(0, 200), { webhook: vice.storage.get('askPhone', false) === true }).catch(() => {});
-  });
+  }
+  if (r.expired) {
+    return { expired: true, questionId: id, message: 'This question is no longer open (unanswered for 30 minutes, or Vice restarted). Ask again if you still need an answer.' };
+  }
+  return r;
+}
+
+function askUser(args, ctx) {
+  const q = questions.create({ question: args.question, options: args.options, agent: ctx.agent, seqId: ctx.seq ? ctx.seq.id : '' });
+  notifyQuestion(q, ctx);
+  return waitForAnswer(q.id, args.waitSeconds, ctx);
 }
 
 async function runBuiltin(name, args, ctx) {
@@ -289,6 +363,11 @@ async function runBuiltin(name, args, ctx) {
     }
     case 'vice_ask_user':
       return askUser(args, ctx);
+    case 'vice_ask_user_result': {
+      const id = String(args.questionId || '').trim();
+      if (!id) throw new Error('questionId is required');
+      return waitForAnswer(id, args.waitSeconds, ctx);
+    }
     case 'vice_open_preview': {
       const file = resolvePath(args.path, ctx.cwd);
       const line = Number.isInteger(args.line) && args.line > 0 ? args.line : undefined;
@@ -336,20 +415,6 @@ function lookupSessionTitle(sessionId) {
     .catch(() => {});
 }
 
-function maybeOpenModuleUi(seq, tool) {
-  if (!tool.openUi || seq.openedUi || tool.source === 'vice') return;
-  seq.openedUi = true;
-  if (vice.modules && typeof vice.modules.open === 'function') {
-    Promise.resolve().then(() => vice.modules.open(tool.source)).catch(() => {});
-  }
-}
-
-function onSequenceStart(seq, tool) {
-  lookupSessionTitle(seq.sessionId);
-  if (vice.storage.get('autoOpen', true) !== false) vice.ui.open().catch(() => {});
-  maybeOpenModuleUi(seq, tool);
-}
-
 async function callTool(name, args, ctx) {
   const tool = registry.find(name, moduleVisible);
   if (!tool) throw new Error(`Unknown tool ${name} (Vice Agent Tools)`);
@@ -357,12 +422,13 @@ async function callTool(name, args, ctx) {
   if (sequences.isBlocked(ctx, tool.source)) {
     const seq = sequences.get(ctx, tool.source);
     const call = sequences.addCall(seq, { tool: name, summary: summarizeArgs(args) });
-    sequences.endCall(seq, call, { ok: false, error: STOPPED_MESSAGE, stopped: true });
-    throw new Error(STOPPED_MESSAGE);
+    sequences.endCall(seq, call, { ok: false, error: 'Refused: stopped by the user', stopped: true });
+    throw new Error(blockedMessage(sourceName(tool.source)));
   }
   const { seq, isNew } = sequences.begin(ctx, tool.source);
-  if (isNew) onSequenceStart(seq, tool);
-  else maybeOpenModuleUi(seq, tool);
+  if (isNew) lookupSessionTitle(seq.sessionId);
+  // openUi: true no longer opens the module's tab; the card offers an "Open <module>" button.
+  if (tool.openUi && tool.source !== 'vice' && !seq.offerOpen) seq.offerOpen = true;
   const call = sequences.addCall(seq, { tool: name, summary: summarizeArgs(args) });
 
   // One abort signal per call: the agent cancelled / disconnected (ctx.signal) or the user stopped it.
@@ -382,7 +448,7 @@ async function callTool(name, args, ctx) {
     else ac.signal.addEventListener('abort', fire, { once: true });
   });
   aborted.catch(() => {});
-  const callCtx = { ...ctx, signal: ac.signal, call };
+  const callCtx = { ...ctx, signal: ac.signal, call, seq };
   try {
     const work = tool.source === 'vice' ? runBuiltin(name, args, callCtx) : runModuleTool(tool, args, callCtx);
     const result = await Promise.race([work, aborted]);
@@ -403,11 +469,71 @@ function abortCalls(pairs) {
   }
 }
 
+const STOP_NOTE = 'The user stopped these tools in Vice.';
+
 function stopSequence(seqId) {
   const seq = sequences.find(seqId);
   if (!seq) return false;
   abortCalls(sequences.stop(seqId).map((call) => ({ seq, call })));
+  questions.cancelSequence(seqId, STOP_NOTE);
   return true;
+}
+
+function stopAll() {
+  abortCalls(sequences.stopAll());
+  for (const seq of sequences.items) if (seq.blocked) questions.cancelSequence(seq.id, STOP_NOTE);
+}
+
+/** The agent's MCP server went away: its questions can't be fetched any more. */
+function onDisconnect(connIds) {
+  const ids = new Set(connIds);
+  for (const seq of sequences.items) {
+    if (ids.has(seq.conn) && sequences.isActive(seq)) questions.cancelSequence(seq.id, 'The agent session ended.');
+  }
+  sequences.disconnect(connIds);
+}
+
+/** "Open <module>" on a card: only ever user-initiated. */
+async function openModuleOf(seqId) {
+  const seq = sequences.find(seqId);
+  if (!seq || seq.source === 'vice' || !vice.modules || typeof vice.modules.open !== 'function') return false;
+  try {
+    await vice.modules.open(seq.source);
+    return true;
+  } catch (err) {
+    if (err && err.code === 'NO_UI') {
+      noUi.add(seq.source);
+      emitState();
+    }
+    vice.log(`could not open ${seq.source}:`, (err && err.message) || String(err));
+    return false;
+  }
+}
+
+function describeCard(seq, cardId) {
+  return cardFor(seq, {
+    cardId,
+    status: sequences.statusOf(seq),
+    active: sequences.isActive(seq),
+    sourceName: sourceName(seq.source),
+    agentName: AGENT_NAMES[seq.agent] || seq.agent || 'Agent',
+    sessionTitle: sessionTitles.get(seq.sessionId) || '',
+    canOpen: seq.offerOpen && seq.source !== 'vice' && !noUi.has(seq.source) && moduleVisible(seq.source),
+    question: questions.open(seq.id)[0] || null,
+  });
+}
+
+/** Card buttons and inline answers: the same logic as the tab's buttons. */
+function onActivityAction(e) {
+  if (!cards) return;
+  cards.dispatch(e, {
+    stop: (seqId) => stopSequence(seqId),
+    allow: (seqId) => sequences.allow(seqId),
+    open: (seqId) => { openModuleOf(seqId); },
+    answer: (questionId, answer) => questions.answer(questionId, answer),
+    dismiss: (questionId) => questions.dismiss(questionId),
+    openQuestion: (seqId) => questions.open(seqId)[0] || null,
+  });
 }
 
 // ------------------------------------------------------------------ UI state
@@ -419,9 +545,14 @@ function sourceInfo() {
   return info;
 }
 
+function sourceName(id, sources = sourceInfo()) {
+  return id === 'vice' ? 'Vice' : (sources[id] && sources[id].name) || id;
+}
+
 function buildState() {
   const sources = sourceInfo();
-  const nameOf = (id) => (id === 'vice' ? 'Vice' : (sources[id] && sources[id].name) || id);
+  const nameOf = (id) => sourceName(id, sources);
+  const home = homeInfo();
   const groups = [];
   let total = 0;
   for (const t of registry.all(moduleVisible)) {
@@ -450,11 +581,14 @@ function buildState() {
       agentName: AGENT_NAMES[s.agent] || s.agent || 'Agent',
       sessionTitle: sessionTitles.get(s.sessionId) || '',
       canJump: canJump && !!s.sessionId && sessionTitles.get(s.sessionId) !== null,
+      questions: questions.open(s.id).map(({ id, question, options }) => ({ id, question, options })),
     })),
-    waiting: questions.length,
-    autoOpen: vice.storage.get('autoOpen', true) !== false,
+    waiting: questions.open().length,
+    activitySupported: !!activityApi,
+    activityCards: cardsEnabled(),
     askPhone: vice.storage.get('askPhone', false) === true,
-    devConfigHome: vice.storage.get('devConfigHome', '') || '',
+    devConfigHome: home.test ? home.home || '' : '',
+    configBlocked: home.reason,
   };
 }
 
@@ -476,23 +610,14 @@ ipcMain.handle('at:setSourceEnabled', (_e, id, on) => {
   setSourceEnabled(String(id), !!on);
   return true;
 });
-ipcMain.handle('at:answer', (_e, id, answer) => {
-  const q = questions.find((x) => x.id === id);
-  if (!q) return false;
-  q.finish({ answer: String(answer ?? '') });
-  return true;
-});
-ipcMain.handle('at:dismiss', (_e, id) => {
-  const q = questions.find((x) => x.id === id);
-  if (!q) return false;
-  q.finish({ dismissed: true, note: 'The user dismissed the question without answering.' });
-  return true;
-});
+ipcMain.handle('at:answer', (_e, id, answer) => questions.answer(String(id), answer));
+ipcMain.handle('at:dismiss', (_e, id) => questions.dismiss(String(id)));
 ipcMain.handle('at:stop', (_e, seqId) => stopSequence(String(seqId)));
 ipcMain.handle('at:stopAll', () => {
-  abortCalls(sequences.stopAll());
+  stopAll();
   return true;
 });
+ipcMain.handle('at:openModule', (_e, seqId) => openModuleOf(String(seqId)));
 ipcMain.handle('at:allow', (_e, seqId) => sequences.allow(String(seqId)));
 ipcMain.handle('at:jump', async (_e, sessionId) => {
   if (!vice.sessions || typeof vice.sessions.focus !== 'function') throw new Error('This Vice version cannot focus agent sessions.');
@@ -503,8 +628,9 @@ ipcMain.handle('at:clearFinished', () => {
   sequences.clearFinished();
   return true;
 });
-ipcMain.handle('at:setAutoOpen', (_e, on) => {
-  vice.storage.set('autoOpen', !!on);
+ipcMain.handle('at:setActivityCards', (_e, on) => {
+  vice.storage.set('activityCards', !!on);
+  if (cards) cards.setEnabled(!!on, sequences.items).catch(() => {});
   emitState();
   return true;
 });
@@ -560,7 +686,9 @@ function onModulesChange() {
 
 if (typeof vice.on === 'function') {
   vice.on('modules-change', onModulesChange);
+  if (cards) vice.on('activity-action', onActivityAction);
   vice.on('uninstall', async () => {
+    if (cards) await cards.closeAll();
     await unregisterAll();
     if (hub) await hub.stop();
   });
@@ -573,7 +701,7 @@ app.whenReady().then(async () => {
     version: VERSION,
     list: () => registry.listForAgent(toolActive, moduleVisible),
     call: callTool,
-    disconnect: (connIds) => sequences.disconnect(connIds),
+    disconnect: onDisconnect,
     log: (...a) => vice.log(...a),
   });
   try {
@@ -592,9 +720,17 @@ app.whenReady().then(async () => {
   await refreshAgents().catch(() => {});
 });
 
-setInterval(() => sequences.sweep(), 10_000).unref();
+setInterval(() => {
+  questions.sweep();
+  sequences.sweep();
+  emitState(); // also closes cards that finished long ago
+}, 10_000).unref();
 
 app.on('before-quit', () => {
-  for (const q of questions.slice()) q.finish({ cancelled: true, note: 'Vice is closing.' });
+  questions.cancelAll('Vice is closing.');
+  if (cards) cards.closeAll().catch(() => {});
   if (hub) hub.stop();
 });
+
+// For the unit tests only (Vice ignores a backend's exports).
+module.exports = { __test: { callTool, sequences, questions, cards, onActivityAction, onDisconnect, homeInfo, targets, syncRegistrations } };

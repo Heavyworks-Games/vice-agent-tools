@@ -132,7 +132,6 @@ function renderCall(seq, c) {
     el('span', { class: 'muted small call-ms', 'data-start': c.status === 'running' || c.status === 'waiting' ? String(c.started) : undefined },
       c.status === 'running' || c.status === 'waiting' ? fmtDuration(Date.now() - c.started) : fmtDuration(c.ms)),
     hasDetail ? el('span', { class: 'chev muted' }, open ? '▾' : '▸') : el('span', { class: 'chev' })),
-    c.question ? questionBox(c.question) : null,
     open && hasDetail ? el('pre', { class: `detail${c.status === 'ok' ? '' : ' bad'}` }, detail) : null);
   return row;
 }
@@ -155,9 +154,11 @@ function renderSequence(seq) {
         fmtDuration((end || Date.now()) - seq.started)),
       el('span', { class: 'spacer' }),
       seq.canJump ? el('button', { class: 'ghost small', onclick: () => invoke('at:jump', seq.sessionId) }, 'Jump to agent') : null,
+      seq.offerOpen && seq.source !== 'vice' ? el('button', { class: 'ghost small', onclick: () => invoke('at:openModule', seq.id) }, `Open ${seq.sourceName}`) : null,
       active ? el('button', { class: 'danger small', title: 'Abort running calls and refuse further calls from this agent to this extension', onclick: () => invoke('at:stop', seq.id) }, 'Stop') : null,
       seq.blocked ? el('button', { class: 'small', onclick: () => invoke('at:allow', seq.id) }, 'Allow again') : null),
     seq.blocked ? el('div', { class: 'blocked muted small' }, 'Calls from this agent to this extension are refused until you allow them again or the agent session ends.') : null,
+    (seq.questions || []).map(questionBox),
     el('div', { class: 'calls' },
       hidden ? el('button', { class: 'link small', onclick: () => { allCallsShown.add(seq.id); renderSequences(); } }, `Show ${hidden} earlier call${hidden === 1 ? '' : 's'}`) : null,
       calls.slice(hidden).map((c) => renderCall(seq, c))));
@@ -289,12 +290,16 @@ function render() {
   hub.className = `pill ${state.hub.ok ? 'good' : 'bad'}`;
   hub.title = state.hub.ok ? state.hub.pipe : state.hub.error;
   const dev = $('dev');
-  dev.hidden = !state.devConfigHome;
-  dev.textContent = state.devConfigHome ? `Test mode: agent configs are read from ${state.devConfigHome}` : '';
+  dev.hidden = !state.devConfigHome && !state.configBlocked;
+  dev.textContent = state.configBlocked || (state.devConfigHome ? `Test mode: agent configs are read from ${state.devConfigHome}` : '');
   const badge = $('waiting-badge');
   badge.hidden = !state.waiting;
   badge.textContent = String(state.waiting || '');
-  $('auto-open').checked = state.autoOpen;
+  $('activity-cards').checked = state.activityCards;
+  $('activity-cards').disabled = !state.activitySupported;
+  $('activity-cards-label').title = state.activitySupported
+    ? 'Show what agents do as a small card on their terminal pane (questions are answered there)'
+    : 'This Vice version has no activity cards: questions show up here and as notifications';
   $('ask-phone').checked = state.askPhone;
   renderSequences();
   renderAgents();
@@ -324,7 +329,7 @@ document.addEventListener('click', (e) => {
 });
 $('stop-all').addEventListener('click', () => invoke('at:stopAll'));
 $('clear-finished').addEventListener('click', () => invoke('at:clearFinished'));
-$('auto-open').addEventListener('change', (e) => invoke('at:setAutoOpen', e.target.checked));
+$('activity-cards').addEventListener('change', (e) => invoke('at:setActivityCards', e.target.checked));
 $('ask-phone').addEventListener('change', (e) => invoke('at:setAskPhone', e.target.checked));
 window.addEventListener('focus', () => { if (view === 'agents') invoke('at:refreshAgents'); });
 setInterval(tick, 1000);

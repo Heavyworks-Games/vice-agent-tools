@@ -112,7 +112,7 @@ textarea:focus { outline: none; border-color: var(--accent); }
 pre.detail { margin: 2px 12px 8px 38px; padding: 8px 10px; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; max-height: 280px; overflow: auto; white-space: pre-wrap; word-break: break-word; font: 11.5px/1.4 'Cascadia Mono', Consolas, monospace; color: var(--text2); }
 pre.detail.bad { color: var(--danger); }
 
-.question { margin: 4px 12px 10px 38px; padding: 10px 12px; border-radius: 8px; background: color-mix(in srgb, var(--warning) 10%, var(--elevated)); border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent); }
+.question { margin: 4px 12px 10px 12px; padding: 10px 12px; border-radius: 8px; background: color-mix(in srgb, var(--warning) 10%, var(--elevated)); border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent); }
 .q-text { white-space: pre-wrap; margin-bottom: 8px; font-size: 13.5px; }
 .q-options { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 .option { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 50%, transparent); }

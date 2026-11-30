@@ -8,7 +8,7 @@ const TOOLS = [
     name: 'echo',
     description: 'Echo the given text back (demo).',
     inputSchema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
-    openUi: true, // also open this module's tab the first time an agent uses it in a sequence
+    openUi: true, // the activity card offers an "Open Agent Tools Demo" button (never opens by itself)
   },
   {
     name: 'wait',

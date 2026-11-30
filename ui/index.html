@@ -25,7 +25,7 @@
     <main>
       <section id="view-activity" class="view">
         <div class="toolbar">
-          <label class="inline small"><input type="checkbox" id="auto-open" /> Open when an agent uses tools</label>
+          <label class="inline small" id="activity-cards-label"><input type="checkbox" id="activity-cards" /> Show activity cards</label>
           <label class="inline small"><input type="checkbox" id="ask-phone" /> Send questions to my phone</label>
           <span class="spacer"></span>
           <button id="clear-finished" class="ghost small">Clear finished</button>
@@ -34,7 +34,7 @@
         <div id="sequences"></div>
         <div id="activity-empty" class="empty" hidden>
           <p><strong>No agent activity yet.</strong></p>
-          <p class="muted small">When Claude Code, Codex or Antigravity calls a tool from Vice or a module, the calls show up here live.
+          <p class="muted small">When Claude Code, Codex or Antigravity calls a tool from Vice or a module, a small activity card appears on the agent's terminal pane, and the full history shows up here.
             Register the agents under <a href="#" data-goto="agents">Agents</a> first.</p>
         </div>
       </section>

@@ -11,7 +11,7 @@ const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
 
-const VERSION = '0.1.0';
+const VERSION = '0.3.0';
 const SUPPORTED_PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const LIST_TIMEOUT_MS = 4000;
 const CONNECT_TIMEOUT_MS = 2000;
