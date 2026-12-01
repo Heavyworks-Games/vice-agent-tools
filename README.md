@@ -1,6 +1,6 @@
 # Agent Tools for Vice
 
-A [Vice Terminal](https://github.com/OxygenButBeta/vice) module that gives AI coding CLIs (**Claude Code**,
+A [Vice Terminal](https://github.com/Heavyworks-Games/vice) module that gives AI coding CLIs (**Claude Code**,
 **OpenAI Codex** and **Antigravity** `agy`) extra tools that come from Vice and from other Vice
 modules, over [MCP](https://modelcontextprotocol.io).
 

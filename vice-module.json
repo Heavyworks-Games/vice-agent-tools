@@ -5,7 +5,7 @@
   "description": "Give Claude Code, Codex and Antigravity tools from Vice and its modules (MCP).",
   "author": "OxygenButBeta",
   "icon": "icon.svg",
-  "repository": "https://github.com/OxygenButBeta/vice-agent-tools",
+  "repository": "https://github.com/Heavyworks-Games/vice-agent-tools",
   "backend": "backend.js",
   "backgroundStart": true,
   "ui": {
