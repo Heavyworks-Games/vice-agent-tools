@@ -723,8 +723,8 @@ app.whenReady().then(async () => {
 setInterval(() => {
   questions.sweep();
   sequences.sweep();
-  emitState(); // also closes cards that finished long ago
-}, 10_000).unref();
+  emitState(); // also fades out cards that finished or went quiet
+}, 5_000).unref();
 
 app.on('before-quit', () => {
   questions.cancelAll('Vice is closing.');

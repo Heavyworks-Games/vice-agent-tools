@@ -1,7 +1,7 @@
 {
   "id": "agent-tools",
   "name": "Agent Tools",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Give Claude Code, Codex and Antigravity tools from Vice and its modules (MCP).",
   "author": "OxygenButBeta",
   "icon": "icon.svg",
