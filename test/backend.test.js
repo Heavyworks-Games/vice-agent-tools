@@ -36,6 +36,7 @@ function fakeVice({ dataDir, withActivity }) {
       list: () => [{ id: 'demo', name: 'Demo Tools', version: '1', enabled: true, requires: [] }],
       call: (id, name, args) => {
         if (name === 'tool:echo') return Promise.resolve({ echoed: args[0].text });
+        if (name === 'tool:meta') return Promise.resolve({ meta: args[1] });
         if (name === 'tool:wait') return new Promise((resolve) => running.set(args[1].callId, resolve));
         if (name === 'tool:$cancel') { const r = running.get(args[0].callId); if (r) r({ cancelled: true }); return Promise.resolve(true); }
         return Promise.reject(Object.assign(new Error('no export'), { code: 'NO_EXPORT' }));
@@ -177,4 +178,18 @@ test('a test-mode storage that failed to load never touches the real home', asyn
   assert.equal(at.homeInfo().home, null);
   assert.deepEqual(await at.targets('claude'), []);
   await at.syncRegistrations(); // logs and returns without touching anything
+});
+
+test('quiet tools run without a call card and get the agent folder (cwd) in their meta', async (t) => {
+  const fake = fakeVice({ dataDir: tempDir(t), withActivity: true });
+  const at = loadBackend(fake);
+  t.after(() => at.questions.cancelAll());
+  fake.exportsMap.registerTools({ from: 'demo' }, [{ name: 'meta', description: 'Meta.', quiet: true }]);
+  const r = await at.callTool('demo_meta', {}, ctx);
+  assert.equal(r.meta.cwd, ctx.cwd);
+  assert.equal(r.meta.sessionId, 'S1');
+  assert.equal(r.meta.agent, 'claude');
+  assert.ok(r.meta.callId);
+  await sleep(120);
+  assert.equal(cardOf(fake, 'Demo Tools'), undefined, 'no card for a quiet tool');
 });

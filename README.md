@@ -182,6 +182,8 @@ Rules:
 - Tools of disabled or uninstalled modules are hidden automatically.
 - `openUi: true` only **offers** an "Open *your module*" button on the activity card; your tab is
   never opened without the user's click.
+- `quiet: true`: no activity card for these calls (and no Stop button) — for modules that show
+  their own progress, like Tasks' checklist. The call still reaches your module with the same meta.
 
 Other exports of Agent Tools:
 

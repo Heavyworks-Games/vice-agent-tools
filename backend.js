@@ -387,7 +387,8 @@ async function runBuiltin(name, args, ctx) {
 async function runModuleTool(tool, args, ctx) {
   try {
     // Second argument: call metadata (callId lets the module support 'tool:$cancel').
-    const meta = { callId: ctx.call.id, agent: ctx.agent, sessionId: ctx.sessionId };
+    // cwd: the agent's working folder (the project), so modules can group what it does by project.
+    const meta = { callId: ctx.call.id, agent: ctx.agent, sessionId: ctx.sessionId, cwd: ctx.cwd || undefined };
     return await vice.modules.call(tool.source, `tool:${tool.local}`, [args, meta], { timeoutMs: tool.timeoutMs });
   } catch (err) {
     if (err && err.code === 'MODULE_UNAVAILABLE') throw new Error(`Module ${tool.source} is not available`);
@@ -415,10 +416,16 @@ function lookupSessionTitle(sessionId) {
     .catch(() => {});
 }
 
+let quietCalls = 0;
 async function callTool(name, args, ctx) {
   const tool = registry.find(name, moduleVisible);
   if (!tool) throw new Error(`Unknown tool ${name} (Vice Agent Tools)`);
   if (!toolActive(tool)) throw new Error(`Tool ${name} is disabled in Vice Agent Tools`);
+  // quiet tools: the module shows its own progress (Tasks' checklist), so no call card here
+  if (tool.quiet && tool.source !== 'vice') {
+    quietCalls += 1;
+    return runModuleTool(tool, args, { ...ctx, call: { id: `quiet-${quietCalls}` } });
+  }
   if (sequences.isBlocked(ctx, tool.source)) {
     const seq = sequences.get(ctx, tool.source);
     const call = sequences.addCall(seq, { tool: name, summary: summarizeArgs(args) });
