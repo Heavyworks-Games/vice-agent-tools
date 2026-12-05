@@ -371,7 +371,8 @@ async function runBuiltin(name, args, ctx) {
     case 'vice_open_preview': {
       const file = resolvePath(args.path, ctx.cwd);
       const line = Number.isInteger(args.line) && args.line > 0 ? args.line : undefined;
-      await vice.workspace.openPreview(file, line);
+      // beside the chat that asked (older Vice ignores the third argument)
+      await vice.workspace.openPreview(file, line, { sessionId: ctx.sessionId });
       return { opened: file };
     }
     case 'vice_open_diff': {
