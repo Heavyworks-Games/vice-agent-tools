@@ -11,7 +11,7 @@ const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
 
-const VERSION = '0.3.0';
+const VERSION = '0.3.4';
 const SUPPORTED_PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const LIST_TIMEOUT_MS = 4000;
 const CONNECT_TIMEOUT_MS = 2000;
@@ -150,15 +150,52 @@ function toContent(result) {
   return { content: [{ type: 'text', text }], isError: false };
 }
 
+const INIT_LIST_TIMEOUT_MS = 1500;
+
+/**
+ * What the agent is told once per session: Vice's tools are here, which groups there are now,
+ * and to check them for a task before doing it by hand. Kept short (it sits in every context).
+ */
+function instructionsFor(tools) {
+  const groups = new Map();
+  for (const t of tools) {
+    const name = t && typeof t.name === 'string' ? t.name : '';
+    if (!name) continue;
+    const g = name.includes('_') ? name.slice(0, name.indexOf('_')) : name;
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push(name);
+  }
+  const lines = [
+    "You are running inside Vice, the user's terminal for coding agents. These tools act on Vice and on the user's Vice modules (their boards, notes, tasks, helper agents, game tools and more).",
+    'Before you do a task by hand (shell commands, editing files, asking the user), check whether one of these tools does it or helps with it, and use it when it fits. If your tools are deferred, search for them by name first.',
+  ];
+  if (groups.size) {
+    const shown = [...groups.entries()].slice(0, 30).map(([g, names]) => `${g} (${names.slice(0, 4).join(', ')}${names.length > 4 ? ', …' : ''})`);
+    lines.push(`Tool groups now: ${shown.join('; ')}.`);
+  }
+  lines.push('Use vice_open_preview to show the user a file or image you made, inside Vice.');
+  return lines.join('\n');
+}
+
 async function handleRequest(msg) {
   const { id, method, params } = msg;
   switch (method) {
     case 'initialize': {
       const asked = params && params.protocolVersion;
+      // The agent's CLI puts these instructions in the session's context: every new chat learns
+      // that Vice's tools exist and checks them before doing a task by hand.
+      let tools = [];
+      try {
+        const list = await hubRequest('list', {}, { timeoutMs: INIT_LIST_TIMEOUT_MS });
+        if (Array.isArray(list)) tools = list;
+      } catch {
+        /* Vice not reachable yet: the general text below still applies */
+      }
       reply(id, {
         protocolVersion: SUPPORTED_PROTOCOLS.includes(asked) ? asked : SUPPORTED_PROTOCOLS[0],
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'vice-agent-tools', version: VERSION },
+        instructions: instructionsFor(tools),
       });
       return;
     }

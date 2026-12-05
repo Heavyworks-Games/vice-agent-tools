@@ -55,6 +55,10 @@ test('without a hub: initialize works, tools/list is empty, tools/call is an err
   assert.equal(init.result.protocolVersion, '2025-03-26');
   assert.deepEqual(init.result.capabilities, { tools: { listChanged: false } });
   assert.equal(init.result.serverInfo.name, 'vice-agent-tools');
+  // every session is told the tools exist, even before Vice answers
+  assert.match(init.result.instructions, /running inside Vice/);
+  assert.match(init.result.instructions, /check whether one of these tools does it/);
+  assert.doesNotMatch(init.result.instructions, /Tool groups now/);
   s.notify('notifications/initialized');
   const unknownVersion = await s.request('initialize', { protocolVersion: '1999-01-01' });
   assert.equal(unknownVersion.result.protocolVersion, '2025-06-18');
@@ -103,7 +107,8 @@ test('with a fake hub: list, call, errors, structured content, auth, cancel and 
   assert.equal(info.token.length, 64);
 
   const s = startServer(t, dataDir, { VICE_SESSION_ID: 'sess-42' });
-  await s.request('initialize', { protocolVersion: '2025-06-18' });
+  const init = await s.request('initialize', { protocolVersion: '2025-06-18' });
+  assert.match(init.result.instructions, /Tool groups now: vice \(vice_notify\)\./, 'the groups Vice offers now are named');
   const list = await s.request('tools/list', {});
   assert.deepEqual(list.result.tools.map((x) => x.name), ['vice_notify']);
 

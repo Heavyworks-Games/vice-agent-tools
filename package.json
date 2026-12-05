@@ -1,6 +1,6 @@
 {
   "name": "vice-agent-tools",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "private": true,
   "description": "Vice module: an MCP tool hub for Claude Code, Codex and Antigravity.",
   "license": "MIT",
